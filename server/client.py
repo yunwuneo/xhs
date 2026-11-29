@@ -18,13 +18,10 @@ DEFAULT_UA = (
     "Chrome/131.0.0.0 Safari/537.36"
 )
 
-load_dotenv()
-
-
 class XhsClient:
-    def __init__(self) -> None:
+    def __init__(self, cookies: dict[str, str] | None = None) -> None:
         self.signer = Xhshow()
-        self.cookies = self._load_cookies()
+        self.cookies = dict(cookies) if cookies is not None else self.load_cookies()
         if not self.cookies.get("a1"):
             # 未配置时生成一个 a1 以保证签名流程可运行；
             # 正式使用务必通过 .env 固定小号的 a1，不要每次随机生成
@@ -40,20 +37,20 @@ class XhsClient:
         )
 
     @staticmethod
-    def _load_cookies() -> dict[str, str]:
-        full = os.environ.get("XHS_COOKIE", "").strip()
+    def parse_cookie(header: str) -> dict[str, str]:
+        cookies: dict[str, str] = {}
+        for part in header.split(";"):
+            key, separator, value = part.partition("=")
+            if separator and key.strip():
+                cookies[key.strip()] = value.strip()
+        return cookies
+
+    @classmethod
+    def load_cookies(cls) -> dict[str, str]:
+        load_dotenv()
+        full = cls.parse_cookie(os.environ.get("XHS_COOKIE", ""))
         if full:
-            cookies: dict[str, str] = {}
-            for part in full.split(";"):
-                part = part.strip()
-                if not part or "=" not in part:
-                    continue
-                key, _, value = part.partition("=")
-                key = key.strip()
-                if key:
-                    cookies[key] = value.strip()
-            if cookies:
-                return cookies
+            return full
         cookies = {}
         a1 = os.environ.get("XHS_A1", "").strip()
         web_session = os.environ.get("XHS_WEB_SESSION", "").strip()
@@ -66,6 +63,9 @@ class XhsClient:
     @property
     def logged_in(self) -> bool:
         return bool(self.cookies.get("a1") and self.cookies.get("web_session"))
+
+    def close(self) -> None:
+        self.http.close()
 
     def _send(self, method: str, uri: str, headers: dict[str, str], **kwargs) -> httpx.Response:
         request = self.http.build_request(method, uri, headers=headers, **kwargs)
@@ -98,3 +98,78 @@ class XhsClient:
             user_id=user_id,
         )
         return self._send("POST", uri, headers, json=payload or {})
+
+    def me(self) -> httpx.Response:
+        return self.get("/api/sns/web/v2/user/me")
+
+    def homefeed(
+        self,
+        cursor_score: str = "",
+        note_index: int = 0,
+        category: str = "homefeed_recommend",
+    ) -> httpx.Response:
+        return self.post(
+            "/api/sns/web/v1/homefeed",
+            payload={
+                "category": category,
+                "cursor_score": cursor_score,
+                "num": 20,
+                "refresh_type": 1,
+                "note_index": note_index,
+                "unread_begin_note_id": "",
+                "unread_end_note_id": "",
+                "unread_note_count": 0,
+                "image_formats": ["jpg", "webp", "avif"],
+            },
+            x_rap=True,
+        )
+
+    def note(self, note_id: str, xsec_token: str) -> httpx.Response:
+        return self.post(
+            "/api/sns/web/v1/feed",
+            payload={
+                "source_note_id": note_id,
+                "image_formats": ["jpg", "webp", "avif"],
+                "extra": {"need_body_topic": 1},
+                "xsec_source": "pc_feed",
+                "xsec_token": xsec_token,
+            },
+            x_rap=True,
+        )
+
+    def comments(
+        self,
+        note_id: str,
+        xsec_token: str,
+        cursor: str = "",
+    ) -> httpx.Response:
+        return self.get(
+            "/api/sns/web/v2/comment/page",
+            params={
+                "note_id": note_id,
+                "cursor": cursor,
+                "top_comment_id": "",
+                "image_formats": "jpg,webp,avif",
+                "xsec_token": xsec_token,
+            },
+        )
+
+    def search(
+        self,
+        keyword: str,
+        page: int = 1,
+        sort: str = "general",
+        note_type: int = 0,
+    ) -> httpx.Response:
+        return self.post(
+            "/api/sns/web/v1/search/notes",
+            payload={
+                "keyword": keyword,
+                "page": page,
+                "page_size": 20,
+                "search_id": self.signer.get_search_id(),
+                "sort": sort,
+                "note_type": note_type,
+            },
+            x_rap=True,
+        )

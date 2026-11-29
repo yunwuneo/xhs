@@ -30,34 +30,22 @@ def check(name: str, resp) -> dict | None:
 
 
 def main() -> None:
-    from client import XhsClient  # noqa: F811  (re-import for clarity)
-
     client = XhsClient()
+    try:
+        verify(client)
+    finally:
+        client.close()
+
+
+def verify(client: XhsClient) -> None:
     print(f"Cookie 配置：{'检测到 a1 和 web_session' if client.logged_in else '缺少 a1 或 web_session'}")
     print("-" * 60)
 
     # 1. 当前用户信息：最轻量，验证签名与登录态
-    me = check("user/me", client.get("/api/sns/web/v2/user/me"))
+    me = check("user/me", client.me())
 
     # 2. 信息流首页（去软广功能依赖）
-    homefeed = check(
-        "homefeed",
-        client.post(
-            "/api/sns/web/v1/homefeed",
-            payload={
-                "category": "homefeed_recommend",
-                "cursor_score": "",
-                "num": 20,
-                "refresh_type": 1,
-                "note_index": 0,
-                "unread_begin_note_id": "",
-                "unread_end_note_id": "",
-                "unread_note_count": 0,
-                "image_formats": ["jpg", "webp", "avif"],
-            },
-            x_rap=True,
-        ),
-    )
+    homefeed = check("homefeed", client.homefeed())
 
     # 3. 笔记详情：取信息流第一条做验证（下载功能依赖）
     note_id = None
@@ -71,39 +59,12 @@ def main() -> None:
                 token = item.get("xsec_token") or ""
                 break
     if note_id:
-        check(
-            "feed",
-            client.post(
-                "/api/sns/web/v1/feed",
-                payload={
-                    "source_note_id": note_id,
-                    "image_formats": ["jpg", "webp", "avif"],
-                    "extra": {"need_body_topic": 1},
-                    "xsec_source": "pc_feed",
-                    "xsec_token": token,
-                },
-                x_rap=True,
-            ),
-        )
+        check("feed", client.note(note_id, token))
     else:
         print("[feed] 跳过：未从信息流取到笔记（需登录态）")
 
     # 4. 搜索（搜索功能依赖）
-    check(
-        "search/notes",
-        client.post(
-            "/api/sns/web/v1/search/notes",
-            payload={
-                "keyword": "咖啡",
-                "page": 1,
-                "page_size": 20,
-                "search_id": client.signer.get_search_id(),
-                "sort": "general",
-                "note_type": 0,
-            },
-            x_rap=True,
-        ),
-    )
+    check("search/notes", client.search("咖啡"))
 
     print("-" * 60)
     if not client.logged_in:

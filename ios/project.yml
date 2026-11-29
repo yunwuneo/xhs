@@ -1,0 +1,45 @@
+name: Suiyue
+options:
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    SWIFT_VERSION: 6.0
+targets:
+  Suiyue:
+    type: application
+    platform: iOS
+    sources: [App]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: personal.xhs.suiyue
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: 随阅
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: 随阅需要连接你设置的局域网私有代理来加载笔记。
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        TARGETED_DEVICE_FAMILY: 1,2
+  SuiyueTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: Suiyue
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+  SuiyueUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: Suiyue
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Suiyue:
+    build:
+      targets:
+        Suiyue: all
+    test:
+      targets: [SuiyueTests, SuiyueUITests]

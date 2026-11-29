@@ -3,3 +3,7 @@
 venv/
 __pycache__/
 *.pyc
+/server/secrets/
+xcuserdata/
+*.xcuserstate
+.DS_Store

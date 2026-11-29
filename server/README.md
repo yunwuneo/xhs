@@ -1,4 +1,62 @@
-# M0 验证：小红书 Web API 签名
+# 小红书代理服务
+
+## M1 本地启动
+
+```bash
+cd server
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+```
+
+在 `server/.env` 中配置 `XHS_PROXY_TOKEN`（可用 `openssl rand -hex 32` 生成）和小号 Cookie。已有 M0 的 `.env` 可以继续使用。也可以设置 `XHS_COOKIE_FILE` 指向保存完整 Cookie 的单行文本文件，或用 `XHS_PROXY_TOKEN_FILE` 从文件读取 Bearer token。设置文件路径时优先使用文件。Bearer token 在服务启动时读取。
+
+```bash
+.venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 8000 --workers 1 --no-access-log
+curl -fsS http://127.0.0.1:8000/healthz
+```
+
+## M1 私有 API
+
+所有 `/v1/` 请求都携带 `Authorization: Bearer <token>`。媒体接口返回文件。其余接口的成功响应为 `{"data": {...}}`，其中 `data` 保留上游业务字段。错误响应为 `{"detail": "<错误标识>"}`。
+
+| 方法和路径 | 参数 | 数据 |
+| --- | --- | --- |
+| `GET /healthz` | 无需鉴权 | 本地进程健康状态，不访问上游 |
+| `GET /v1/me` | 无 | 当前登录账号 |
+| `GET /v1/feed` | 可选 `cursor_score`、`note_index`、`category`（默认 `homefeed_recommend`） | 分频道推荐信息流 |
+| `GET /v1/notes/{note_id}` | 从推荐条目取得 `id` 和查询参数 `xsec_token` | 笔记详情 |
+| `GET /v1/notes/{note_id}/comments` | 必填 `xsec_token`，可选 `cursor` | 笔记评论分页 |
+| `GET /v1/search` | 必填 `q`，可选 `page`、`sort`（`general`/`time_descending`/`popularity_descending`）、`note_type`（`0`/`1`/`2`） | 一页搜索结果 |
+| `GET /v1/media` | 必填 `url`，来自推荐或笔记详情中的 CDN 地址 | 通过代理返回图片或 MP4 文件，不带上游 Cookie |
+
+- `401 unauthorized` 表示代理 token 缺失或无效，`422 invalid_parameters` 表示请求参数不符合接口要求。
+- `503 upstream_busy` 表示已有上游请求在执行，`503 upstream_cooldown` 表示上游要求退避。客户端可根据 `Retry-After` 等待后重试。
+- `503 cookie_unavailable` 表示 Cookie 缺失或配置有误。若收到 `503 upstream_session_expired`，请重新登录小号并更新 Cookie。文件模式会在下次读取请求时应用更新，可先写好同目录下的临时文件，再原子替换。使用环境变量配置 Cookie 时，更新后重启服务。
+- `503 upstream_access_denied` 会暂停上游请求，检查上游拒绝原因后可重启服务。上游请求至少间隔 1 秒，传输故障和未要求退避的 HTTP 502、503、504 最多自动重试一次。
+- 媒体仅允许 HTTPS 的 `xhscdn.com` 或 `xhsimg.com` 子域，图片最大 12 MiB、MP4 最大 48 MiB。反向代理请求日志也应省略媒体的 `url` 参数。
+
+## M1 Docker 部署
+
+首次部署时，在 `server` 目录准备私有凭证文件。
+
+```bash
+umask 077
+mkdir -p secrets
+openssl rand -hex 32 > secrets/token
+```
+
+将小号的完整 Cookie 单行保存到 `secrets/cookie`，文件权限设为 `0600`。以创建这两个文件的用户 UID 和 GID 运行容器。默认挂载整个只读凭证目录，便于原子替换 Cookie。
+
+```bash
+XHS_UID="$(id -u)" XHS_GID="$(id -g)" docker compose up -d --build
+docker compose ps
+```
+
+Compose 默认把端口映射到宿主机的 `127.0.0.1:8000`，可用 `XHS_PROXY_PORT` 改端口。对 iOS 提供服务时，在同一宿主机的 HTTPS 反向代理上接入该端口，关闭请求日志或去掉查询参数中的 `xsec_token`。保留单 worker，以共享会话、节流和退避状态。
+
+在 `server` 下运行 `.venv/bin/python -m unittest -v test_proxy`。测试用模拟上游和临时凭证，不需要登录。
+
+## M0 验证
 
 服务端代理的雏形。目标是在投入 iOS 客户端开发之前，先用最低成本确认
 「签名方案可用 + 小号登录态可调通关键接口」。
@@ -61,7 +119,7 @@ python3 -m venv .venv
 - 账号接口路径为 `/api/sns/web/v2/user/me`。排查时误用 `/api/sns/v1/user/me` 得到的 404 来自另一条路径。
 - 待按路线图验证评论接口和连续 3 天的稳定性。稳定性验收要求每天能够成功拉取数据，且未见 401、406、业务码 300 或其他风控响应。
 
-验收通过后进入 M1（FastAPI 代理服务 + SwiftUI 骨架）。
+M1 服务端代理可通过模拟上游验证。SwiftUI 骨架属于 M2。
 
 ## 故障排查
 

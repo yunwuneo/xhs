@@ -1,0 +1,23 @@
+services:
+  proxy:
+    build: .
+    restart: unless-stopped
+    user: "${XHS_UID:-1000}:${XHS_GID:-1000}"
+    environment:
+      XHS_PROXY_TOKEN_FILE: /run/xhs/token
+      XHS_COOKIE_FILE: /run/xhs/cookie
+    volumes:
+      - type: bind
+        source: ${XHS_SECRETS_DIR:-./secrets}
+        target: /run/xhs
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "127.0.0.1:${XHS_PROXY_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
