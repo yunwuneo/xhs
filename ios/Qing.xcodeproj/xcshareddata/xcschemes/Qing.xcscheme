@@ -15,10 +15,10 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "3604B1A0E1C36DF3FF3D0F3A"
-               BuildableName = "Suiyue.app"
-               BlueprintName = "Suiyue"
-               ReferencedContainer = "container:Suiyue.xcodeproj">
+               BlueprintIdentifier = "9879DC5EFD9A4751F7CB7517"
+               BuildableName = "Qing.app"
+               BlueprintName = "Qing"
+               ReferencedContainer = "container:Qing.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -32,10 +32,10 @@
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "3604B1A0E1C36DF3FF3D0F3A"
-            BuildableName = "Suiyue.app"
-            BlueprintName = "Suiyue"
-            ReferencedContainer = "container:Suiyue.xcodeproj">
+            BlueprintIdentifier = "9879DC5EFD9A4751F7CB7517"
+            BuildableName = "Qing.app"
+            BlueprintName = "Qing"
+            ReferencedContainer = "container:Qing.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
       <Testables>
@@ -44,10 +44,10 @@
             parallelizable = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "4F6D55875989BCB06F0DD69E"
-               BuildableName = "SuiyueTests.xctest"
-               BlueprintName = "SuiyueTests"
-               ReferencedContainer = "container:Suiyue.xcodeproj">
+               BlueprintIdentifier = "5752C97D43070D8D8881B16C"
+               BuildableName = "QingTests.xctest"
+               BlueprintName = "QingTests"
+               ReferencedContainer = "container:Qing.xcodeproj">
             </BuildableReference>
          </TestableReference>
          <TestableReference
@@ -55,10 +55,10 @@
             parallelizable = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "D8CF62C0C0DB6FAC7E6925FD"
-               BuildableName = "SuiyueUITests.xctest"
-               BlueprintName = "SuiyueUITests"
-               ReferencedContainer = "container:Suiyue.xcodeproj">
+               BlueprintIdentifier = "4E8CB98ABFFC1F69517A3A2C"
+               BuildableName = "QingUITests.xctest"
+               BlueprintName = "QingUITests"
+               ReferencedContainer = "container:Qing.xcodeproj">
             </BuildableReference>
          </TestableReference>
       </Testables>
@@ -79,10 +79,10 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "3604B1A0E1C36DF3FF3D0F3A"
-            BuildableName = "Suiyue.app"
-            BlueprintName = "Suiyue"
-            ReferencedContainer = "container:Suiyue.xcodeproj">
+            BlueprintIdentifier = "9879DC5EFD9A4751F7CB7517"
+            BuildableName = "Qing.app"
+            BlueprintName = "Qing"
+            ReferencedContainer = "container:Qing.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -96,10 +96,10 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "3604B1A0E1C36DF3FF3D0F3A"
-            BuildableName = "Suiyue.app"
-            BlueprintName = "Suiyue"
-            ReferencedContainer = "container:Suiyue.xcodeproj">
+            BlueprintIdentifier = "9879DC5EFD9A4751F7CB7517"
+            BuildableName = "Qing.app"
+            BlueprintName = "Qing"
+            ReferencedContainer = "container:Qing.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>

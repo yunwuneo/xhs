@@ -1,6 +1,6 @@
-# 随阅 iOS 客户端
+# Qing iOS 客户端
 
-用 Xcode 打开 [Suiyue.xcodeproj](Suiyue.xcodeproj)，选择 `Suiyue` scheme 和 iPhone 模拟器后运行。最低支持 iOS 26，采用原生 Liquid Glass 底部标签栏（发现 / 收藏 / 我的 / 独立搜索标签）。首次启动显示内置离线示例，可直接体验分频道双列瀑布流、卡片缩放转场（Zoom Transition）、图文详情与评论区、双击点赞、全屏缩放灯箱、本地收藏与浏览记录、搜索排序筛选，以及关键词与作者屏蔽规则。
+用 Xcode 打开 [Qing.xcodeproj](Qing.xcodeproj)，选择 `Qing` scheme 和 iPhone 模拟器后运行。最低支持 iOS 26，采用原生 Liquid Glass 底部标签栏（发现 / 收藏 / 我的 / 独立搜索标签）。首次启动显示内置离线示例，可直接体验分频道双列瀑布流、卡片缩放转场（Zoom Transition）、图文详情与评论区、双击点赞、全屏缩放灯箱、本地收藏与浏览记录、搜索排序筛选，以及关键词与作者屏蔽规则。
 
 ## 接入私有代理
 
@@ -30,7 +30,7 @@ Bearer token 存在本机钥匙串。推荐、详情、图片和视频请求都�
 
 TikHub 按次计费。评论翻页和视频地址查询分别产生请求。[TikHub 小红书计费](https://tikhub.io/zh/xiaohongshu-api)
 
-如需安装到实体 iPhone，在 `Suiyue` target 的 Signing & Capabilities 中选择自己的开发团队，必要时更改 Bundle Identifier。
+如需安装到实体 iPhone，在 `Qing` target 的 Signing & Capabilities 中选择自己的开发团队，必要时更改 Bundle Identifier。
 
 ## 构建和测试
 

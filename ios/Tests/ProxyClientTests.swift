@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import Suiyue
+@testable import Qing
 
 struct ProxyClientTests {
     private let token = String(repeating: "t", count: 32)
@@ -44,7 +44,7 @@ struct ProxyClientTests {
         let client = try mockClient()
         try await client.healthCheck()
         let profile = try await client.me()
-        #expect(profile.nickname == "随阅用户")
+        #expect(profile.nickname == "Qing 用户")
         #expect(profile.redId == "10086")
 
         let search = try await client.search(query: "咖啡", page: 1, sort: .latest, noteType: .image)
@@ -127,7 +127,7 @@ struct ProxyClientTests {
 
     @MainActor
     @Test func tikHubToggleControlsActivationWhilePreservingSavedKey() throws {
-        let suiteName = "personal.xhs.suiyue.tests.\(UUID().uuidString)"
+        let suiteName = "personal.xhs.qing.tests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
@@ -281,7 +281,7 @@ private final class MockProxy: URLProtocol, @unchecked Sendable {
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedQuery
         switch (url.path, query) {
         case ("/private/v1/me", nil):
-            respondJSON(#"{"data":{"nickname":"随阅用户","red_id":"10086"}}"#)
+            respondJSON(#"{"data":{"nickname":"Qing 用户","red_id":"10086"}}"#)
         case ("/private/v1/feed", nil):
             respondJSON("""
                 {"data":{"items":[{"id":"abc","xsec_token":"+a=","note_card":{

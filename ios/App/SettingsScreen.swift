@@ -138,7 +138,7 @@ struct ProfileScreen: View {
                     HStack {
                         Text("版本")
                         Spacer()
-                        Text("随阅 · iOS 26 原生客户端")
+                        Text("Qing · iOS 26 原生客户端")
                             .foregroundStyle(.secondary)
                     }
                 } footer: {

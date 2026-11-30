@@ -1,4 +1,4 @@
-name: Suiyue
+name: Qing
 options:
   deploymentTarget:
     iOS: "26.0"
@@ -6,43 +6,45 @@ settings:
   base:
     SWIFT_VERSION: 6.0
 targets:
-  Suiyue:
+  Qing:
     type: application
     platform: iOS
     sources: [App]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: personal.xhs.suiyue
+        CODE_SIGN_IDENTITY: "iPhone Developer"
+        DEVELOPMENT_TEAM: FQ6BA9L999
+        PRODUCT_BUNDLE_IDENTIFIER: personal.xhs.qing
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: 随阅
-        INFOPLIST_KEY_NSLocalNetworkUsageDescription: 随阅需要连接你设置的局域网私有代理来加载笔记。
+        INFOPLIST_KEY_CFBundleDisplayName: Qing
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: Qing 需要连接你设置的局域网私有代理来加载笔记。
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         TARGETED_DEVICE_FAMILY: 1,2
       configs:
         Debug:
           INFOPLIST_FILE: Debug-Info.plist
-  SuiyueTests:
+  QingTests:
     type: bundle.unit-test
     platform: iOS
     sources: [Tests]
     dependencies:
-      - target: Suiyue
+      - target: Qing
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
-  SuiyueUITests:
+  QingUITests:
     type: bundle.ui-testing
     platform: iOS
     sources: [UITests]
     dependencies:
-      - target: Suiyue
+      - target: Qing
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
 schemes:
-  Suiyue:
+  Qing:
     build:
       targets:
-        Suiyue: all
+        Qing: all
     test:
-      targets: [SuiyueTests, SuiyueUITests]
+      targets: [QingTests, QingUITests]

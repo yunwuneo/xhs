@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct SuiyueApp: App {
+struct QingApp: App {
     @State private var connection = Connection()
     @State private var appState = AppState()
 

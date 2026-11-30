@@ -49,7 +49,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="XHS Private Proxy", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
+    title="Qing Private Proxy", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
 )
 bearer = HTTPBearer(auto_error=False)
 

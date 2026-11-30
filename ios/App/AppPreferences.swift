@@ -294,14 +294,14 @@ final class AppState {
     }
 
     private enum Keys {
-        static let appearance = "suiyue.appearance"
-        static let density = "suiyue.density"
-        static let automaticallyLoadsComments = "suiyue.automaticallyLoadsComments"
-        static let likes = "suiyue.likes"
-        static let bookmarks = "suiyue.bookmarks"
-        static let history = "suiyue.history"
-        static let blockedAuthors = "suiyue.blockedAuthors"
-        static let blockedKeywords = "suiyue.blockedKeywords"
-        static let recentSearches = "suiyue.recentSearches"
+        static let appearance = "qing.appearance"
+        static let density = "qing.density"
+        static let automaticallyLoadsComments = "qing.automaticallyLoadsComments"
+        static let likes = "qing.likes"
+        static let bookmarks = "qing.bookmarks"
+        static let history = "qing.history"
+        static let blockedAuthors = "qing.blockedAuthors"
+        static let blockedKeywords = "qing.blockedKeywords"
+        static let recentSearches = "qing.recentSearches"
     }
 }

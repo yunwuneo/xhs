@@ -222,7 +222,7 @@ final class Connection {
     private static func query(account: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "personal.xhs.suiyue.proxy",
+            kSecAttrService as String: "personal.xhs.qing.proxy",
             kSecAttrAccount as String: account
         ]
     }

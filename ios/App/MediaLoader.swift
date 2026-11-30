@@ -21,7 +21,7 @@ actor MediaCache {
     init() {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        diskDirectory = base.appending(path: "SuiyueMedia", directoryHint: .isDirectory)
+        diskDirectory = base.appending(path: "QingMedia", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: diskDirectory, withIntermediateDirectories: true)
     }
 
@@ -236,6 +236,6 @@ struct AvatarView: View {
 
     private var initial: String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.first.map(String.init) ?? "阅"
+        return trimmed.first.map(String.init) ?? "Q"
     }
 }

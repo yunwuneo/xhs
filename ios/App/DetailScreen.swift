@@ -658,7 +658,7 @@ enum CommentSearchHighlight {
             let keyword = match.output.1.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !keyword.isEmpty else { continue }
             var link = URLComponents()
-            link.scheme = "suiyue"
+            link.scheme = "qing"
             link.host = "search"
             link.queryItems = [URLQueryItem(name: "q", value: keyword)]
             guard let url = link.url else { continue }
@@ -674,7 +674,7 @@ enum CommentSearchHighlight {
     }
 
     static func keyword(in url: URL) -> String? {
-        guard url.scheme == "suiyue", url.host() == "search" else { return nil }
+        guard url.scheme == "qing", url.host() == "search" else { return nil }
         return URLComponents(url: url, resolvingAgainstBaseURL: false)?
             .queryItems?.first(where: { $0.name == "q" })?.value
     }
