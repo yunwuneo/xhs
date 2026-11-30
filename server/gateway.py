@@ -1,10 +1,14 @@
 """Serve the verified read operations using one operator-configured session."""
 
+import logging
 import math
+import re
 from collections.abc import Callable
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from threading import Lock
 from time import monotonic, sleep
 
@@ -16,6 +20,7 @@ from client import XhsClient
 REQUEST_INTERVAL = 1.0
 RETRY_DELAY = 2.0
 TRANSIENT_STATUSES = {502, 503, 504}
+logger = logging.getLogger("uvicorn.error")
 
 
 def retry_after_seconds(header: str, default: int) -> int:
@@ -29,8 +34,9 @@ def retry_after_seconds(header: str, default: int) -> int:
 
 
 class XhsGateway:
-    def __init__(self, cookie_file: Path | None) -> None:
+    def __init__(self, cookie_file: Path | None, app_login: bool = False) -> None:
         self.cookie_file = cookie_file
+        self.app_login_enabled = app_login and cookie_file is not None
         self.client: XhsClient | None = None
         self.lock = Lock()
         self.next_request_at = 0.0
@@ -74,7 +80,8 @@ class XhsGateway:
             raise HTTPException(503, "upstream_session_expired")
         return self.client
 
-    def call(self, operation: Callable[[XhsClient], httpx.Response]) -> dict:
+    @contextmanager
+    def _request_slot(self):
         if not self.lock.acquire(blocking=False):
             raise HTTPException(503, "upstream_busy", headers={"Retry-After": "1"})
         try:
@@ -83,9 +90,66 @@ class XhsGateway:
             remaining = math.ceil(self.cooldown_until - monotonic())
             if remaining > 0:
                 raise HTTPException(503, "upstream_cooldown", headers={"Retry-After": str(remaining)})
-            return self._request(self._session(), operation)
+            yield
         finally:
             self.lock.release()
+
+    def call(self, operation: Callable[[XhsClient], httpx.Response]) -> dict:
+        with self._request_slot():
+            return self._request(self._session(), operation)
+
+    def check_app_login(self) -> None:
+        if not self.app_login_enabled:
+            raise HTTPException(403, "app_login_disabled")
+
+    def replace_session(self, cookies: dict[str, str]) -> dict:
+        self.check_app_login()
+        if not cookies.get("a1") or not cookies.get("web_session") or any(
+            not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", name)
+            or not re.fullmatch(r"[\x21-\x7e]{0,8192}", value)
+            or ";" in value for name, value in cookies.items()
+        ):
+            raise HTTPException(422, "invalid_session")
+        header = "; ".join(f"{name}={value}" for name, value in cookies.items())
+        if len(header) > 16384:
+            raise HTTPException(422, "invalid_session")
+
+        with self._request_slot():
+            candidate = XhsClient(cookies)
+            previous_expired = self.session_expired
+            try:
+                result = self._request(candidate, XhsClient.me)
+                profile = result["data"]
+                if profile.get("guest") is True or not profile.get("user_id"):
+                    raise HTTPException(422, "invalid_session")
+                self._save_cookie(header)
+            except HTTPException as error:
+                self.session_expired = previous_expired
+                candidate.close()
+                if error.detail == "upstream_session_expired":
+                    raise HTTPException(422, "invalid_session") from None
+                raise
+            if self.client is not None:
+                self.client.close()
+            self.client = candidate
+            self.session_expired = False
+            return result
+
+    def _save_cookie(self, header: str) -> None:
+        assert self.cookie_file is not None
+        temporary = None
+        try:
+            with NamedTemporaryFile(
+                mode="w", encoding="ascii", dir=self.cookie_file.parent, delete=False
+            ) as handle:
+                temporary = Path(handle.name)
+                handle.write(header + "\n")
+            temporary.replace(self.cookie_file)
+        except OSError:
+            raise HTTPException(503, "session_storage_unavailable") from None
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
 
     def _request(self, client: XhsClient, operation: Callable[[XhsClient], httpx.Response]) -> dict:
         for attempt in range(2):
@@ -111,6 +175,7 @@ class XhsGateway:
             self.session_expired = True
             raise HTTPException(503, "upstream_session_expired")
         if status in {403, 406}:
+            logger.warning("XHS upstream denied %s (HTTP %s)", response.request.url.path, status)
             self.access_denied = True
             raise HTTPException(503, "upstream_access_denied")
         if status == 429 or (status in TRANSIENT_STATUSES and "Retry-After" in response.headers):
@@ -133,6 +198,7 @@ class XhsGateway:
             self.session_expired = True
             raise HTTPException(503, "upstream_session_expired")
         if code == 300:
+            logger.warning("XHS upstream denied %s (code 300)", response.request.url.path)
             self.access_denied = True
             raise HTTPException(503, "upstream_access_denied")
         if type(code) is not int or code != 0 or envelope.get("success") is False:

@@ -186,6 +186,7 @@ struct CommentsPage: Sendable {
     let comments: [Comment]
     let cursor: String?
     let hasMore: Bool
+    var paginationIssue: String? = nil
 }
 
 struct UserProfile: Sendable, Equatable {
@@ -218,14 +219,18 @@ struct UserProfilePayload: Decodable {
     let nickname: String?
     let nickName: String?
     let redId: String?
+    let userId: String?
     let images: String?
     let imageb: String?
     let avatar: String?
     let desc: String?
     let guest: Bool?
 
-    var profile: UserProfile {
-        let name = nickname.nonempty ?? nickName.nonempty ?? (guest == true ? "访客会话" : "已连接账号")
+    func signedInProfile() throws -> UserProfile {
+        guard guest != true, userId.nonempty != nil || redId.nonempty != nil else {
+            throw ProxyError.signInRequired
+        }
+        let name = nickname.nonempty ?? nickName.nonempty ?? "小红书账号"
         let avatarURL = [avatar, imageb, images].compactMap { $0 }.lazy.compactMap(httpsMediaURL).first
         return UserProfile(nickname: name, redId: redId.nonempty, avatar: avatarURL, desc: desc.nonempty)
     }
@@ -268,12 +273,14 @@ struct CommentsPayload: Decodable {
     let comments: [WireComment]?
     let cursor: WireText?
     let hasMore: Bool?
+    let paginationIssue: String?
 
     var page: CommentsPage {
         let parsed = (comments ?? []).compactMap(\.comment)
         let nextCursor = cursor?.value.trimmingCharacters(in: .whitespacesAndNewlines)
         let more = (hasMore ?? false) && !(nextCursor?.isEmpty ?? true)
-        return CommentsPage(comments: parsed, cursor: more ? nextCursor : nil, hasMore: more)
+        return CommentsPage(comments: parsed, cursor: more ? nextCursor : nil, hasMore: more,
+                            paginationIssue: paginationIssue)
     }
 }
 

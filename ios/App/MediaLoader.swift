@@ -14,6 +14,8 @@ actor MediaCache {
     }()
 
     private var inFlight: [String: Task<UIImage, Error>] = [:]
+    private var activeDownloads = 0
+    private var pendingDownloads: [CheckedContinuation<Void, Never>] = []
     private let diskDirectory: URL
 
     init() {
@@ -45,7 +47,7 @@ actor MediaCache {
         }
 
         let task = Task<UIImage, Error> {
-            let data = try await proxy.image(at: url)
+            let data = try await download(from: url, using: proxy)
             try Task.checkCancellation()
             guard let decoded = Self.downsample(data, maxPixelSize: maxPixelSize) else {
                 throw ProxyError.invalidResponse
@@ -64,6 +66,24 @@ actor MediaCache {
             inFlight[cacheKey] = nil
             throw error
         }
+    }
+
+    private func download(from url: URL, using proxy: ProxyClient) async throws -> Data {
+        // The proxy has four media slots. Leave one available for video playback.
+        if activeDownloads == 3 {
+            await withCheckedContinuation { pendingDownloads.append($0) }
+        } else {
+            activeDownloads += 1
+        }
+        defer {
+            if pendingDownloads.isEmpty {
+                activeDownloads -= 1
+            } else {
+                pendingDownloads.removeFirst().resume()
+            }
+        }
+        try Task.checkCancellation()
+        return try await proxy.image(at: url)
     }
 
     func diskUsageBytes() -> Int64 {

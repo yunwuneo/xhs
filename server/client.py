@@ -5,6 +5,7 @@ iOS 客户端将来只跟自建服务端通信，本文件即服务端代理的�
 """
 
 import os
+from urllib.parse import quote
 
 import httpx
 from dotenv import load_dotenv
@@ -77,11 +78,27 @@ class XhsClient:
         httpx.Cookies(self.cookies).set_cookie_header(request)
         return self.http.send(request)
 
+    @staticmethod
+    def _encode_query(params: dict) -> str:
+        # 与 xhshow._build_content_string 保持一致：保留逗号不转义，其余特殊字符按百分比编码，
+        # 避免 httpx 将 image_formats=jpg,webp,avif 编码为 %2C 导致 x-s 验签失败（HTTP 406）。
+        parts: list[str] = []
+        for key, value in params.items():
+            if isinstance(value, (list, tuple)):
+                value_str = ",".join(str(item) for item in value)
+            elif value is not None:
+                value_str = str(value)
+            else:
+                value_str = ""
+            parts.append(f"{key}={quote(value_str, safe=',')}")
+        return "&".join(parts)
+
     def get(self, uri: str, params: dict | None = None) -> httpx.Response:
         headers = self.signer.sign_headers_get(
             uri=uri, cookies=self.cookies, params=params or {}
         )
-        return self._send("GET", uri, headers, params=params)
+        target = f"{uri}?{self._encode_query(params)}" if params else uri
+        return self._send("GET", target, headers)
 
     def post(
         self,

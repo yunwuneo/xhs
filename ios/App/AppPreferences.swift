@@ -74,6 +74,10 @@ final class AppState {
         didSet { defaults.set(density.rawValue, forKey: Keys.density) }
     }
 
+    var automaticallyLoadsComments: Bool {
+        didSet { defaults.set(automaticallyLoadsComments, forKey: Keys.automaticallyLoadsComments) }
+    }
+
     private(set) var likedIDs: Set<String>
     private(set) var bookmarkedNotes: [Note]
     private(set) var recentNotes: [Note]
@@ -88,6 +92,7 @@ final class AppState {
     init() {
         appearance = AppearanceMode(rawValue: defaults.string(forKey: Keys.appearance) ?? "") ?? .system
         density = FeedDensity(rawValue: defaults.string(forKey: Keys.density) ?? "") ?? .standard
+        automaticallyLoadsComments = defaults.bool(forKey: Keys.automaticallyLoadsComments)
         likedIDs = Set(defaults.stringArray(forKey: Keys.likes) ?? [])
         blockedAuthors = Set(defaults.stringArray(forKey: Keys.blockedAuthors) ?? [])
         blockedKeywords = defaults.stringArray(forKey: Keys.blockedKeywords) ?? []
@@ -291,6 +296,7 @@ final class AppState {
     private enum Keys {
         static let appearance = "suiyue.appearance"
         static let density = "suiyue.density"
+        static let automaticallyLoadsComments = "suiyue.automaticallyLoadsComments"
         static let likes = "suiyue.likes"
         static let bookmarks = "suiyue.bookmarks"
         static let history = "suiyue.history"

@@ -3,4 +3,5 @@
 !client.py
 !gateway.py
 !media.py
+!tikhub.py
 !requirements.txt

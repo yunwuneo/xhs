@@ -18,6 +18,9 @@ targets:
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: 随阅需要连接你设置的局域网私有代理来加载笔记。
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         TARGETED_DEVICE_FAMILY: 1,2
+      configs:
+        Debug:
+          INFOPLIST_FILE: Debug-Info.plist
   SuiyueTests:
     type: bundle.unit-test
     platform: iOS

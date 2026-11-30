@@ -75,6 +75,132 @@ struct ProxyClientTests {
         }
     }
 
+    #if DEBUG
+    @Test func allowsLocalHTTPForTestingAndWebLogin() async throws {
+        for address in ["http://192.168.1.20:8000", "http://10.0.0.1", "http://172.31.0.1",
+                        "http://127.0.0.1:8000", "http://localhost", "http://mac.local"] {
+            let config = try ProxyConfiguration(address: address, token: token)
+            #expect(config.baseURL.absoluteString == address)
+        }
+        let config = try ProxyConfiguration(address: "http://127.0.0.1:8000/private/", token: token)
+        let session = URLSessionConfiguration.ephemeral
+        session.protocolClasses = [MockProxy.self]
+        let client = ProxyClient(configuration: config, session: URLSession(configuration: session))
+        try await client.checkWebLogin()
+        let profile = try await client.submitWebSession(cookies: ["a1": "test", "web_session": "valid"])
+        #expect(profile.nickname == "已验证用户")
+        for address in ["http://172.15.0.1", "http://172.32.0.1", "http://192.169.1.20",
+                        "http://192.168.1.20.example.com", "http://localhost.example.com"] {
+            #expect(throws: ProxyError.self) {
+                try ProxyConfiguration(address: address, token: token)
+            }
+        }
+    }
+    #endif
+
+    @Test func verifiesWebLoginWithProxyAndRejectsGuestProfiles() async throws {
+        let client = try mockClient()
+        try await client.checkWebLogin()
+        let profile = try await client.submitWebSession(cookies: ["a1": "test", "web_session": "valid"])
+        #expect(profile.nickname == "已验证用户")
+        do {
+            _ = try await client.submitWebSession(cookies: ["a1": "test", "web_session": "guest"])
+            Issue.record("Guest session was accepted")
+        } catch ProxyError.signInRequired {
+            // A guest profile is not a signed-in account.
+        }
+    }
+
+    @Test func tikhubKeyTravelsOnlyOnPublicCommentAndVideoRequests() async throws {
+        let client = try mockClient().usingTikHubKey("test-tikhub-key")
+        let feed = try await client.feed(after: nil)
+        let note = try #require(feed.notes.first)
+        let page = try await client.comments(for: note)
+        #expect(page.comments.first?.content == "TikHub comment")
+        let cursor = try #require(page.cursor)
+        let next = try await client.comments(for: note, cursor: cursor)
+        #expect(next.comments.first?.content == "Next page")
+        #expect(next.hasMore == false)
+        #expect(try await client.tikHubVideoURL(noteID: note.id).absoluteString
+                == "https://video.xhscdn.com/tikhub.mp4")
+    }
+
+    @MainActor
+    @Test func tikHubToggleControlsActivationWhilePreservingSavedKey() throws {
+        let suiteName = "personal.xhs.suiyue.tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        var secrets: [String: String] = [:]
+        func makeConnection() -> Connection {
+            Connection(
+                defaults: defaults,
+                readSecret: { secrets[$0] ?? "" },
+                writeSecret: { value, account in secrets[account] = value },
+                removeSecret: { secrets.removeValue(forKey: $0) },
+                ignoreLaunchArguments: true
+            )
+        }
+
+        let connection = makeConnection()
+        let client = try mockClient()
+        let profile = UserProfile(nickname: "测试用户", redId: "10086", avatar: nil, desc: nil)
+        try connection.save(client: client, profile: profile)
+
+        #expect(connection.hasSavedTikHubKey == false)
+        #expect(connection.tikHubEnabled == false)
+        #expect(connection.isTikHubActive == false)
+        #expect(connection.library.proxy?.hasTikHubKey == false)
+
+        // Saving a key for the first time enables TikHub automatically.
+        try connection.saveTikHubKey("test-tikhub-key")
+        #expect(connection.hasSavedTikHubKey == true)
+        #expect(connection.tikHubEnabled == true)
+        #expect(connection.isTikHubActive == true)
+        #expect(connection.library.proxy?.hasTikHubKey == true)
+
+        // Turning the switch off stops sending the key while keeping it saved.
+        let revisionBeforeDisable = connection.revision
+        try connection.setTikHubEnabled(false)
+        #expect(connection.hasSavedTikHubKey == true)
+        #expect(connection.tikHubEnabled == false)
+        #expect(connection.isTikHubActive == false)
+        #expect(connection.library.proxy?.hasTikHubKey == false)
+        #expect(connection.revision != revisionBeforeDisable)
+
+        // Persisted disabled state survives app relaunch.
+        let relaunched = makeConnection()
+        #expect(relaunched.hasSavedTikHubKey == true)
+        #expect(relaunched.tikHubEnabled == false)
+        #expect(relaunched.isTikHubActive == false)
+        #expect(relaunched.library.proxy?.hasTikHubKey == false)
+
+        // Updating the key while disabled keeps TikHub turned off.
+        try relaunched.saveTikHubKey("rotated-tikhub-key")
+        #expect(relaunched.hasSavedTikHubKey == true)
+        #expect(relaunched.tikHubEnabled == false)
+        #expect(relaunched.library.proxy?.hasTikHubKey == false)
+
+        // Turning the switch back on activates the updated key.
+        try relaunched.setTikHubEnabled(true)
+        #expect(relaunched.isTikHubActive == true)
+        #expect(relaunched.library.proxy?.tikHubKey == "rotated-tikhub-key")
+
+        // Removing the key disables TikHub and clears saved state.
+        try relaunched.saveTikHubKey("")
+        #expect(relaunched.hasSavedTikHubKey == false)
+        #expect(relaunched.tikHubEnabled == false)
+        #expect(relaunched.isTikHubActive == false)
+        #expect(relaunched.library.proxy?.hasTikHubKey == false)
+    }
+
+    @Test func commentSearchHighlightsRenderWithoutMarkerAndKeepTheirExactQuery() {
+        let comment = CommentSearchHighlight.render("试试 #大语言模型备案[搜索高亮]# 和 #C++ & Swift[搜索高亮]#。#普通话题#")
+        #expect(String(comment.characters) == "试试 大语言模型备案 和 C++ & Swift。#普通话题#")
+        let queries = comment.runs.compactMap { $0.link }.compactMap(CommentSearchHighlight.keyword(in:))
+        #expect(queries == ["大语言模型备案", "C++ & Swift"])
+    }
+
     @Test func formatsCountsAndDurations() {
         #expect(Formatters.compactCount("128") == "128")
         #expect(Formatters.compactCount("128", delta: 1) == "129")
@@ -100,7 +226,7 @@ private final class MockProxy: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 
     override func startLoading() {
-        guard let url = request.url, url.host == "proxy.example" else {
+        guard let url = request.url, ["proxy.example", "127.0.0.1"].contains(url.host ?? "") else {
             return respond(404, Data())
         }
         if url.path == "/private/healthz" {
@@ -108,6 +234,49 @@ private final class MockProxy: URLProtocol, @unchecked Sendable {
         }
         guard request.value(forHTTPHeaderField: "Authorization") == "Bearer " + String(repeating: "t", count: 32)
         else { return respond(401, Data()) }
+
+        if let key = request.value(forHTTPHeaderField: "X-TikHub-API-Key") {
+            guard key == "test-tikhub-key" else { return respond(403, Data()) }
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            switch url.path {
+            case "/private/v1/notes/abc/comments" where items.isEmpty:
+                return respondJSON(#"{"data":{"comments":[{"id":"tk1","content":"TikHub comment"}],"cursor":"a+b","has_more":true}}"#)
+            case "/private/v1/notes/abc/comments" where items == [URLQueryItem(name: "cursor", value: "a+b")]:
+                return respondJSON(#"{"data":{"comments":[{"id":"tk2","content":"Next page"}],"has_more":false}}"#)
+            case "/private/v1/notes/abc/video" where items.isEmpty:
+                return respondJSON(#"{"data":{"url":"https://video.xhscdn.com/tikhub.mp4"}}"#)
+            default:
+                return respond(400, Data())
+            }
+        }
+
+        if url.path == "/private/v1/session" {
+            guard request.httpMethod == "POST" else { return respond(204, Data()) }
+            let body = request.httpBody ?? request.httpBodyStream.flatMap { stream -> Data? in
+                stream.open()
+                defer { stream.close() }
+                var data = Data()
+                var bytes = [UInt8](repeating: 0, count: 256)
+                var read = stream.read(&bytes, maxLength: bytes.count)
+                while read > 0 {
+                    data.append(contentsOf: bytes.prefix(read))
+                    read = stream.read(&bytes, maxLength: bytes.count)
+                }
+                return read == 0 ? data : nil
+            }
+            guard let body,
+                  let payload = try? JSONDecoder().decode([String: [String: String]].self, from: body),
+                  payload["cookies"]?["a1"] == "test",
+                  let session = payload["cookies"]?["web_session"]
+            else { return respond(422, Data()) }
+            if session == "valid" {
+                return respondJSON(#"{"data":{"guest":false,"user_id":"account","nickname":"已验证用户"}}"#)
+            }
+            if session == "guest" {
+                return respondJSON(#"{"data":{"guest":true,"user_id":"guest"}}"#)
+            }
+            return respond(422, Data())
+        }
 
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedQuery
         switch (url.path, query) {

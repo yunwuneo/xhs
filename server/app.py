@@ -1,4 +1,4 @@
-"""Private HTTP API for the iOS client's read operations."""
+"""Private HTTP API for the iOS client."""
 
 import os
 from contextlib import asynccontextmanager
@@ -7,14 +7,16 @@ from secrets import compare_digest
 from typing import Annotated, Literal
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException, Path as PathParam, Query, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Path as PathParam, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, Field
 
 from client import XhsClient
 from gateway import XhsGateway
 from media import relay
+import tikhub
 
 
 @asynccontextmanager
@@ -36,7 +38,10 @@ async def lifespan(app: FastAPI):
 
     cookie_file = os.getenv("XHS_COOKIE_FILE")
     app.state.token = token.encode("ascii")
-    app.state.gateway = XhsGateway(Path(cookie_file) if cookie_file else None)
+    app.state.comments_enabled = os.getenv("XHS_COMMENTS_ENABLED", "1") == "1"
+    app.state.gateway = XhsGateway(
+        Path(cookie_file) if cookie_file else None, os.getenv("XHS_APP_LOGIN_ENABLED") == "1"
+    )
     try:
         yield
     finally:
@@ -85,6 +90,21 @@ def me(gateway: Gateway) -> dict:
     return gateway.call(XhsClient.me)
 
 
+class WebSession(BaseModel):
+    cookies: dict[str, str] = Field(max_length=100)
+
+
+@app.get("/v1/session", status_code=204)
+def session_availability(gateway: Gateway) -> Response:
+    gateway.check_app_login()
+    return Response(status_code=204)
+
+
+@app.post("/v1/session")
+def update_session(session: WebSession, gateway: Gateway) -> dict:
+    return gateway.replace_session(session.cookies)
+
+
 FeedCategory = Literal[
     "homefeed_recommend",
     "homefeed.fashion_v3",
@@ -122,12 +142,28 @@ def note(
 
 @app.get("/v1/notes/{note_id}/comments")
 def note_comments(
+    request: Request,
     gateway: Gateway,
     note_id: Annotated[str, PathParam(pattern=r"^[A-Za-z0-9_-]{1,64}$")],
-    xsec_token: Annotated[str, Query(min_length=1, max_length=2048)],
-    cursor: Annotated[str, Query(max_length=512)] = "",
+    xsec_token: Annotated[str | None, Query(min_length=1, max_length=2048)] = None,
+    cursor: Annotated[str, Query(max_length=8192)] = "",
+    tikhub_key: Annotated[str | None, Header(alias="X-TikHub-API-Key", min_length=1, max_length=512)] = None,
 ) -> dict:
+    if tikhub_key is not None:
+        return tikhub.comments(tikhub_key, note_id, cursor)
+    if xsec_token is None or len(cursor) > 512:
+        raise HTTPException(422, "invalid_parameters")
+    if not request.app.state.comments_enabled:
+        raise HTTPException(503, "comments_unavailable")
     return gateway.call(lambda client: client.comments(note_id, xsec_token, cursor))
+
+
+@app.get("/v1/notes/{note_id}/video", dependencies=[Depends(require_token)])
+def note_video(
+    note_id: Annotated[str, PathParam(pattern=r"^[A-Za-z0-9_-]{1,64}$")],
+    tikhub_key: Annotated[str, Header(alias="X-TikHub-API-Key", min_length=1, max_length=512)],
+) -> dict:
+    return tikhub.video(tikhub_key, note_id)
 
 
 @app.get("/v1/search")

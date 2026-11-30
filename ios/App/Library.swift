@@ -60,17 +60,38 @@ final class Connection {
     private(set) var address: String
     private(set) var credentialError: String?
     private(set) var profile: UserProfile?
-    private let defaults = UserDefaults.standard
+    private(set) var profileError: String?
+    private(set) var hasSavedTikHubKey = false
+    private(set) var tikHubEnabled: Bool
+    private let defaults: UserDefaults
+    private let readSecret: @MainActor (String) throws -> String
+    private let writeSecret: @MainActor (String, String) throws -> Void
+    private let removeSecret: @MainActor (String) throws -> Void
 
-    init() {
-        address = defaults.string(forKey: "proxy.address") ?? ""
+    var isTikHubActive: Bool {
+        hasSavedTikHubKey && tikHubEnabled
+    }
+
+    init(
+        defaults: UserDefaults = .standard,
+        readSecret: @escaping @MainActor (String) throws -> String = Keychain.read,
+        writeSecret: @escaping @MainActor (String, String) throws -> Void = Keychain.write,
+        removeSecret: @escaping @MainActor (String) throws -> Void = Keychain.remove,
+        ignoreLaunchArguments: Bool = false
+    ) {
+        self.defaults = defaults
+        self.readSecret = readSecret
+        self.writeSecret = writeSecret
+        self.removeSecret = removeSecret
+        address = defaults.string(forKey: Keys.proxyAddress) ?? ""
+        tikHubEnabled = defaults.bool(forKey: Keys.tikHubEnabled)
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--demo") { return }
+        if !ignoreLaunchArguments && ProcessInfo.processInfo.arguments.contains("--demo") { return }
         #endif
-        guard defaults.bool(forKey: "proxy.enabled") else { return }
+        guard defaults.bool(forKey: Keys.proxyEnabled) else { return }
         do {
-            let configuration = try ProxyConfiguration(address: address, token: Keychain.read())
-            library = .proxy(ProxyClient(configuration: configuration))
+            let configuration = try ProxyConfiguration(address: address, token: try readSecret("bearer"))
+            library = .proxy(withSavedTikHubKey(ProxyClient(configuration: configuration)))
         } catch {
             credentialError = error.localizedDescription
         }
@@ -80,57 +101,134 @@ final class Connection {
         library.proxy?.configuration.hostDisplay ?? "离线示例"
     }
 
-    func save(address: String, token: String) throws {
-        let configuration = try ProxyConfiguration(address: address, token: token)
-        try Keychain.write(configuration.token)
+    func save(client: ProxyClient, profile: UserProfile) throws {
+        let configuration = client.configuration
+        try writeSecret(configuration.token, "bearer")
         self.address = configuration.baseURL.absoluteString
-        defaults.set(self.address, forKey: "proxy.address")
-        defaults.set(true, forKey: "proxy.enabled")
-        library = .proxy(ProxyClient(configuration: configuration))
-        profile = nil
+        defaults.set(self.address, forKey: Keys.proxyAddress)
+        defaults.set(true, forKey: Keys.proxyEnabled)
+        library = .proxy(withSavedTikHubKey(client))
+        self.profile = profile
+        profileError = nil
         credentialError = nil
         revision = UUID()
     }
 
     func demo() {
-        defaults.set(false, forKey: "proxy.enabled")
+        defaults.set(false, forKey: Keys.proxyEnabled)
         library = .demo
+        hasSavedTikHubKey = false
         profile = nil
+        profileError = nil
         credentialError = nil
         revision = UUID()
     }
 
     func refreshProfile() async {
-        guard case .proxy(let client) = library else {
+        guard case .proxy(let client) = library else { return }
+        let loadedRevision = revision
+        do {
+            let account = try await client.me()
+            guard loadedRevision == revision, !Task.isCancelled else { return }
+            profile = account
+            profileError = nil
+        } catch {
+            guard loadedRevision == revision, !Task.isCancelled else { return }
+            if case ProxyError.service(_, "upstream_busy", _) = error { return }
             profile = nil
-            return
+            profileError = error.localizedDescription
         }
-        profile = try? await client.me()
     }
 
-    func testConnection(address: String, token: String) async throws -> (latencyMs: Int, profile: UserProfile?) {
-        let configuration = try ProxyConfiguration(address: address, token: token)
-        let client = ProxyClient(configuration: configuration)
+    func verifyAccount(using client: ProxyClient) async throws -> (latencyMs: Int, profile: UserProfile) {
         let start = ContinuousClock.now
-        try await client.healthCheck()
         let user = try await client.me()
         let elapsed = start.duration(to: .now)
         let ms = Int(elapsed.components.seconds * 1000) + Int(elapsed.components.attoseconds / 1_000_000_000_000_000)
         return (max(1, ms), user)
     }
 
-    func savedToken() throws -> String { try Keychain.read() }
+    func savedToken() throws -> String { try readSecret("bearer") }
+
+    func saveTikHubKey(_ rawKey: String) throws {
+        guard let client = library.proxy else { throw ProxyError.proxyRequired }
+        let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !key.isEmpty {
+            guard key.utf8.count <= 512, key.utf8.allSatisfy({ (33...126).contains($0) }) else {
+                throw ProxyError.invalidTikHubKey
+            }
+        }
+        let account = tikHubAccount(for: client)
+        let hadSavedKey = hasSavedTikHubKey
+        if key.isEmpty {
+            try removeSecret(account)
+            hasSavedTikHubKey = false
+            tikHubEnabled = false
+            defaults.set(false, forKey: Keys.tikHubEnabled)
+        } else {
+            try writeSecret(key, account)
+            hasSavedTikHubKey = true
+            if !hadSavedKey {
+                tikHubEnabled = true
+                defaults.set(true, forKey: Keys.tikHubEnabled)
+            }
+        }
+        library = .proxy(client.usingTikHubKey(isTikHubActive ? key : nil))
+        revision = UUID()
+    }
+
+    func setTikHubEnabled(_ enabled: Bool) throws {
+        guard let client = library.proxy else { throw ProxyError.proxyRequired }
+        let key: String
+        if enabled {
+            key = try readSecret(tikHubAccount(for: client))
+        } else {
+            key = ""
+        }
+        if enabled && key.isEmpty {
+            hasSavedTikHubKey = false
+            tikHubEnabled = false
+            defaults.set(false, forKey: Keys.tikHubEnabled)
+            library = .proxy(client.usingTikHubKey(nil))
+        } else {
+            tikHubEnabled = enabled
+            defaults.set(enabled, forKey: Keys.tikHubEnabled)
+            library = .proxy(client.usingTikHubKey(enabled ? key : nil))
+        }
+        revision = UUID()
+    }
+
+    private func withSavedTikHubKey(_ client: ProxyClient) -> ProxyClient {
+        let key = (try? readSecret(tikHubAccount(for: client))) ?? ""
+        hasSavedTikHubKey = !key.isEmpty
+        if hasSavedTikHubKey && defaults.object(forKey: Keys.tikHubEnabled) == nil {
+            tikHubEnabled = true
+        }
+        return client.usingTikHubKey(isTikHubActive ? key : nil)
+    }
+
+    private func tikHubAccount(for client: ProxyClient) -> String {
+        "tikhub:\(client.configuration.baseURL.absoluteString)"
+    }
+
+    private enum Keys {
+        static let proxyAddress = "proxy.address"
+        static let proxyEnabled = "proxy.enabled"
+        static let tikHubEnabled = "tikhub.enabled"
+    }
 }
 
 @MainActor private enum Keychain {
-    private static let query: [String: Any] = [
-        kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: "personal.xhs.suiyue.proxy",
-        kSecAttrAccount as String: "bearer"
-    ]
+    private static func query(account: String) -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "personal.xhs.suiyue.proxy",
+            kSecAttrAccount as String: account
+        ]
+    }
 
-    static func read() throws -> String {
-        var request = query
+    static func read(account: String = "bearer") throws -> String {
+        var request = query(account: account)
         request[kSecReturnData as String] = true
         request[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
@@ -141,7 +239,8 @@ final class Connection {
         return token
     }
 
-    static func write(_ token: String) throws {
+    static func write(_ token: String, account: String = "bearer") throws {
+        let query = query(account: account)
         let attributes: [String: Any] = [
             kSecValueData as String: Data(token.utf8),
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
@@ -151,6 +250,11 @@ final class Connection {
             status = SecItemAdd(query.merging(attributes) { _, new in new } as CFDictionary, nil)
         }
         guard status == errSecSuccess else { throw ProxyError.keychain }
+    }
+
+    static func remove(account: String) throws {
+        let status = SecItemDelete(query(account: account) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw ProxyError.keychain }
     }
 }
 

@@ -12,6 +12,7 @@
 		2D2038435B4EBC6A7499C8E5 /* ProxyClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E00B7081B7B3B7A2643CDCC3 /* ProxyClientTests.swift */; };
 		34BA061414B4BE6B08787417 /* MasonryGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FECAAD4FBAF56715FE69A1D /* MasonryGrid.swift */; };
 		3D0920FE02959F18F567052B /* NoteCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D6DA4D54D54BB31AA533732 /* NoteCard.swift */; };
+		3EEC7114FA1D370FDA64EC39 /* XHSWebLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84CC040F62AE3D91C4F6E377 /* XHSWebLogin.swift */; };
 		4A381313D2FB5544A47FC488 /* PhotoLightboxView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9A31269F500DC974664284A /* PhotoLightboxView.swift */; };
 		518E1876F68F20BCD7FDD268 /* BookmarksScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = D68A00D510C6B85C6E8C246A /* BookmarksScreen.swift */; };
 		568C519D89BE0F8E977B9D4F /* SuiyueApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FAB1192D6F33FA06360BE91 /* SuiyueApp.swift */; };
@@ -55,6 +56,7 @@
 		77C68EA921674D656F2B61DA /* SuiyueUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = SuiyueUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		8223881AC223A33C9960388E /* ProxyClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProxyClient.swift; sourceTree = "<group>"; };
 		831A13FA74401327A726E7CA /* MediaLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaLoader.swift; sourceTree = "<group>"; };
+		84CC040F62AE3D91C4F6E377 /* XHSWebLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XHSWebLogin.swift; sourceTree = "<group>"; };
 		8B904AFC2DD973A079BB0330 /* BrowsingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowsingTests.swift; sourceTree = "<group>"; };
 		9FAB1192D6F33FA06360BE91 /* SuiyueApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SuiyueApp.swift; sourceTree = "<group>"; };
 		A57F56571953F2474C114A35 /* FeedScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedScreen.swift; sourceTree = "<group>"; };
@@ -114,6 +116,7 @@
 				DE3D858AE8819C516F9C1377 /* SearchScreen.swift */,
 				30780C943DD3670065D0BE3F /* SettingsScreen.swift */,
 				9FAB1192D6F33FA06360BE91 /* SuiyueApp.swift */,
+				84CC040F62AE3D91C4F6E377 /* XHSWebLogin.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -259,6 +262,7 @@
 				E2108BBE30DD446E4510E1E6 /* SearchScreen.swift in Sources */,
 				D968FC1D6E6B3E35EBE60991 /* SettingsScreen.swift in Sources */,
 				568C519D89BE0F8E977B9D4F /* SuiyueApp.swift in Sources */,
+				3EEC7114FA1D370FDA64EC39 /* XHSWebLogin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -428,6 +432,7 @@
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				DEVELOPMENT_TEAM = FQ6BA9L999;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Debug-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "随阅";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "随阅需要连接你设置的局域网私有代理来加载笔记。";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

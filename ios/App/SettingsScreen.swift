@@ -17,6 +17,19 @@ struct ProfileScreen: View {
                 Section {
                     connectionHeroCard
                         .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
+
+                    NavigationLink {
+                        TikHubSettingsScreen(connection: connection)
+                    } label: {
+                        HStack {
+                            Label("TikHub", systemImage: "link")
+                            Spacer()
+                            Text(tikHubStatusText)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityIdentifier("tikhub-settings")
                 }
 
                 Section {
@@ -66,7 +79,7 @@ struct ProfileScreen: View {
                     Text("包含屏蔽关键词或来自已屏蔽作者的笔记会自动从推荐流和搜索结果中隐藏。也可在瀑布流长按任意卡片快速屏蔽作者。")
                 }
 
-                Section("阅读偏好") {
+                Section {
                     Picker("外观主题", selection: $state.appearance) {
                         ForEach(AppearanceMode.allCases) { mode in
                             Text(mode.label).tag(mode)
@@ -78,6 +91,11 @@ struct ProfileScreen: View {
                             Text(option.label).tag(option)
                         }
                     }
+                    Toggle("自动加载评论", isOn: $state.automaticallyLoadsComments)
+                } header: {
+                    Text("阅读偏好")
+                } footer: {
+                    Text("开启后，打开笔记会请求第一页评论。使用 TikHub 时，请求可能计费。")
                 }
 
                 Section("本机数据") {
@@ -135,10 +153,21 @@ struct ProfileScreen: View {
             .sheet(isPresented: $showConnectionSheet) {
                 ConnectionSheet(connection: connection)
             }
-            .task(id: connection.revision) {
+            .task {
                 await connection.refreshProfile()
                 cacheBytes = await MediaCache.shared.diskUsageBytes()
             }
+            .refreshable { await connection.refreshProfile() }
+        }
+    }
+
+    private var tikHubStatusText: String {
+        if connection.isTikHubActive {
+            "已启用"
+        } else if connection.hasSavedTikHubKey {
+            "已停用"
+        } else {
+            "未配置"
         }
     }
 
@@ -173,11 +202,11 @@ struct ProfileScreen: View {
                 }
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(connection.profile?.nickname ?? (connection.library.isDemo ? "离线示例模式" : "已连接私有代理"))
+                    Text(connection.profile?.nickname ?? (connection.library.isDemo ? "离线示例模式" : "小红书账号待验证"))
                         .font(.headline)
                     HStack(spacing: 6) {
                         Circle()
-                            .fill(connection.library.isDemo ? Color.orange : Palette.online)
+                            .fill(connection.profile == nil ? Color.orange : Palette.online)
                             .frame(width: 7, height: 7)
                         Text(connection.hostDisplay)
                             .font(.caption)
@@ -195,7 +224,7 @@ struct ProfileScreen: View {
                 .buttonStyle(.glass)
             }
 
-            if let error = connection.credentialError {
+            if let error = connection.credentialError ?? connection.profileError {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
                     .foregroundStyle(.orange)
@@ -214,14 +243,100 @@ struct ProfileScreen: View {
     }
 }
 
+private struct TikHubSettingsScreen: View {
+    let connection: Connection
+    @Environment(\.dismiss) private var dismiss
+    @State private var key = ""
+    @State private var error: String?
+
+    private var tikHubEnabledBinding: Binding<Bool> {
+        Binding(
+            get: { connection.isTikHubActive },
+            set: { setEnabled($0) }
+        )
+    }
+
+    var body: some View {
+        Form {
+            if connection.library.proxy != nil {
+                Section {
+                    Toggle("启用 TikHub", isOn: tikHubEnabledBinding)
+                        .disabled(!connection.hasSavedTikHubKey)
+                        .accessibilityIdentifier("tikhub-enabled-toggle")
+                } footer: {
+                    Text(
+                        connection.hasSavedTikHubKey
+                            ? "关闭后会保留已保存的 API Key，评论改走私有代理原生接口，不再向 TikHub 发起计费请求。"
+                            : "保存 API Key 后即可启用 TikHub。开启时评论和缺少直链的视频将通过 TikHub 读取。"
+                    )
+                }
+
+                Section {
+                    SecureField(
+                        connection.hasSavedTikHubKey ? "更新 TikHub API Key" : "TikHub API Key",
+                        text: $key
+                    )
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    Button("保存 API Key") { save(key) }
+                        .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if connection.hasSavedTikHubKey {
+                        Button("移除 API Key", role: .destructive) { save("") }
+                    }
+                    if let error {
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
+                    Link("获取 API Key", destination: URL(string: "https://user.tikhub.io/dashboard/api")!)
+                } footer: {
+                    Text("密钥保存在本机钥匙串，供当前代理按需读取公开评论和视频地址。TikHub 按请求计费。")
+                }
+            } else {
+                Section {
+                    Text("请先在「我的 → 配置」连接私有代理。")
+                        .foregroundStyle(.secondary)
+                    Link("获取 API Key", destination: URL(string: "https://user.tikhub.io/dashboard/api")!)
+                } footer: {
+                    Text("密钥保存在本机钥匙串，供当前代理按需读取公开评论和视频地址。TikHub 按请求计费。")
+                }
+            }
+        }
+        .navigationTitle("TikHub")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func setEnabled(_ enabled: Bool) {
+        error = nil
+        do {
+            try connection.setTikHubEnabled(enabled)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func save(_ value: String) {
+        error = nil
+        do {
+            try connection.saveTikHubKey(value)
+            dismiss()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
 struct ConnectionSheet: View {
     let connection: Connection
     @Environment(\.dismiss) private var dismiss
     @State private var address = ""
     @State private var token = ""
     @State private var error: String?
-    @State private var testStatus: String?
-    @State private var testing = false
+    @State private var verification: String?
+    @State private var working = false
+    @State private var webLogin: WebLoginPresentation?
+    @State private var didCompleteWebLogin = false
+    @State private var operation: Task<Void, Never>?
 
     var body: some View {
         NavigationStack {
@@ -243,56 +358,73 @@ struct ConnectionSheet: View {
                 }
 
                 Section {
-                    TextField("HTTPS 服务地址", text: $address, prompt: Text("https://notes.example.com"))
+                    TextField("代理服务地址", text: $address, prompt: Text("https://notes.example.com"))
                         .keyboardType(.URL)
                         .textContentType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .disabled(working)
                     SecureField("Bearer token", text: $token)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .disabled(working)
 
                     if let error {
                         Label(error, systemImage: "exclamationmark.circle.fill")
                             .foregroundStyle(.red)
                             .font(.footnote)
                     }
-
-                    if let testStatus {
-                        Label(testStatus, systemImage: "checkmark.circle.fill")
+                    if let verification {
+                        Label(verification, systemImage: "checkmark.circle.fill")
                             .foregroundStyle(Palette.online)
                             .font(.footnote)
                     }
                 } header: {
                     Text("私有代理")
                 } footer: {
+                    #if DEBUG
+                    Text("局域网测试可使用 http://192.168.1.20:8000。")
+                    #else
                     Text("代理需启用 HTTPS 并配置至少 32 位 Bearer token。Token 将安全存储在系统钥匙串中。")
+                    #endif
                 }
 
                 Section {
-                    Button {
-                        runConnectionTest()
-                    } label: {
-                        HStack {
-                            Label("测试连接", systemImage: "antenna.radiowaves.left.and.right")
-                            Spacer()
-                            if testing { ProgressView().controlSize(.small) }
+                    Button("测试连接", systemImage: "antenna.radiowaves.left.and.right") {
+                        run { client in
+                            let result = try await connection.verifyAccount(using: client)
+                            try Task.checkCancellation()
+                            verification = "已验证 \(result.profile.nickname)（\(result.latencyMs) ms）"
                         }
                     }
-                    .disabled(testing)
 
-                    Button("保存并连接") {
-                        error = nil
-                        testStatus = nil
-                        do {
-                            try connection.save(address: address, token: token)
+                    Button {
+                        run { client in
+                            let result = try await connection.verifyAccount(using: client)
+                            try Task.checkCancellation()
+                            try connection.save(client: client, profile: result.profile)
                             dismiss()
-                        } catch {
-                            self.error = error.localizedDescription
                         }
+                    } label: {
+                        Label("连接代理已有账号", systemImage: "link")
+                    }
+
+                    Button {
+                        run { client in
+                            try await client.checkWebLogin()
+                            try Task.checkCancellation()
+                            webLogin = WebLoginPresentation(client: client)
+                        }
+                    } label: {
+                        Label("登录小红书账号", systemImage: "person.crop.circle.badge.checkmark")
                     }
                     .fontWeight(.semibold)
+
+                    if working { ProgressView("正在验证代理…") }
+                } footer: {
+                    Text("新登录的账号将替换这个代理当前使用的小红书账号。")
                 }
+                .disabled(working)
 
                 Section {
                     Button("使用离线示例") {
@@ -301,6 +433,7 @@ struct ConnectionSheet: View {
                         }
                         dismiss()
                     }
+                    .disabled(working)
                 }
             }
             .navigationTitle("连接设置")
@@ -317,21 +450,36 @@ struct ConnectionSheet: View {
                 do { token = try connection.savedToken() }
                 catch { self.error = error.localizedDescription }
             }
+            .onDisappear { operation?.cancel() }
+            .onChange(of: address) { verification = nil }
+            .onChange(of: token) { verification = nil }
+            .sheet(item: $webLogin, onDismiss: {
+                if didCompleteWebLogin { dismiss() }
+            }) { login in
+                XHSWebLogin(client: login.client) { profile in
+                    try connection.save(client: login.client, profile: profile)
+                    didCompleteWebLogin = true
+                }
+            }
         }
     }
 
-    private func runConnectionTest() {
+    private struct WebLoginPresentation: Identifiable {
+        let id = UUID()
+        let client: ProxyClient
+    }
+
+    private func run(_ action: @escaping @MainActor (ProxyClient) async throws -> Void) {
         error = nil
-        testStatus = nil
-        testing = true
-        Task {
-            defer { testing = false }
+        verification = nil
+        working = true
+        operation = Task {
+            defer { working = false }
             do {
-                let result = try await connection.testConnection(address: address, token: token)
-                let account = result.profile?.nickname ?? "代理可用"
-                testStatus = "连接成功（\(account)，\(result.latencyMs) ms）"
+                let config = try ProxyConfiguration(address: address, token: token)
+                try await action(ProxyClient(configuration: config))
             } catch {
-                self.error = error.localizedDescription
+                if !Task.isCancelled { self.error = error.localizedDescription }
             }
         }
     }

@@ -26,6 +26,8 @@ class ProxyTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.dict(os.environ, {
             "XHS_COOKIE_FILE": str(self.cookie_file),
             "XHS_PROXY_TOKEN_FILE": str(self.token_file),
+            "XHS_APP_LOGIN_ENABLED": "1",
+            "XHS_COMMENTS_ENABLED": "1",
         }))
 
         self.responses = deque()
@@ -128,10 +130,34 @@ class ProxyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(comments.url.params["note_id"], "abc")
         self.assertEqual(comments.url.params["cursor"], "c1")
         self.assertEqual(comments.url.params["xsec_token"], "from-feed")
+        self.assertIn("image_formats=jpg,webp,avif", comments.url.query.decode("ascii"))
         self.assertEqual(json.loads(search.content)["keyword"], "咖啡")
         self.assertEqual(json.loads(search.content)["page"], 2)
         self.assertEqual(json.loads(search.content)["sort"], "time_descending")
         self.assertEqual(json.loads(search.content)["note_type"], 2)
+
+    async def test_native_comments_query_matches_xhshow_signature_encoding(self) -> None:
+        self.success({"comments": [], "cursor": "", "has_more": False})
+        token = "AB+1/2=="
+        response = await self.get(
+            "/v1/notes/abc/comments",
+            params={"xsec_token": token, "cursor": "cur=1"},
+        )
+        self.assertEqual(response.status_code, 200)
+        request = self.requests[-1][1]
+        expected_params = {
+            "note_id": "abc",
+            "cursor": "cur=1",
+            "top_comment_id": "",
+            "image_formats": "jpg,webp,avif",
+            "xsec_token": token,
+        }
+        expected_signed_uri = Xhshow()._build_content_string(
+            "GET", "/api/sns/web/v2/comment/page", expected_params
+        )
+        self.assertEqual(request.url.raw_path.decode("ascii"), expected_signed_uri)
+        self.assertIn("image_formats=jpg,webp,avif", request.url.query.decode("ascii"))
+        self.assertIn("xsec_token=AB%2B1%2F2%3D%3D", request.url.query.decode("ascii"))
 
     async def test_cookie_replacement_recovers_an_expired_session(self) -> None:
         self.responses.append(httpx.Response(200, json={"code": -101}))
@@ -146,12 +172,131 @@ class ProxyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.get("/v1/me")).json(), {"data": {"nickname": "test"}})
         self.assertIn("web_session=replacement", self.requests[-1][1].headers["Cookie"])
 
+    async def test_app_session_requires_auth_and_persists_only_verified_accounts(self) -> None:
+        body = {"cookies": {"a1": self.a1, "web_session": "app-session"}}
+        self.assertEqual((await self.http.post("/v1/session", json=body)).status_code, 401)
+        self.assertEqual((await self.get("/v1/session")).status_code, 204)
+        with patch.object(app.state.gateway, "app_login_enabled", False):
+            self.assertEqual((await self.get("/v1/session")).json(), {"detail": "app_login_disabled"})
+            self.assertEqual((await self.http.post("/v1/session", headers=self.auth, json=body)).status_code, 403)
+        self.assertEqual(self.requests, [])
+
+        self.success({"guest": True, "user_id": "guest-id"})
+        result = await self.http.post("/v1/session", headers=self.auth, json=body)
+        self.assertEqual(result.status_code, 422)
+        self.assertEqual(result.json(), {"detail": "invalid_session"})
+        self.assertIn("web_session=initial", self.cookie_file.read_text())
+
+        self.responses.append(httpx.Response(200, json={"code": -101}))
+        result = await self.http.post("/v1/session", headers=self.auth, json=body)
+        self.assertEqual(result.json(), {"detail": "invalid_session"})
+        self.success({"nickname": "original"})
+        self.assertEqual((await self.get("/v1/me")).status_code, 200)
+        self.assertIn("web_session=initial", self.requests[-1][1].headers["Cookie"])
+
+        self.responses.append(httpx.Response(200, json={"code": -101}))
+        self.assertEqual((await self.get("/v1/me")).json(), {"detail": "upstream_session_expired"})
+        self.success({"guest": False, "user_id": "account-id", "nickname": "verified"})
+        result = await self.http.post("/v1/session", headers=self.auth, json=body)
+        self.assertEqual(result.status_code, 200)
+        self.assertIn("web_session=app-session", self.cookie_file.read_text())
+        self.assertEqual(self.cookie_file.stat().st_mode & 0o777, 0o600)
+        self.success({"items": []})
+        self.assertEqual((await self.get("/v1/feed")).status_code, 200)
+        self.assertIn("web_session=app-session", self.requests[-1][1].headers["Cookie"])
+
     async def test_access_denial_stops_requests_even_after_cookie_update(self) -> None:
         self.responses.append(httpx.Response(406))
         self.assertEqual((await self.get("/v1/feed")).json()["detail"], "upstream_access_denied")
         self.set_cookie("replacement")
         self.assertEqual((await self.get("/v1/me")).json()["detail"], "upstream_access_denied")
+        response = await self.http.post("/v1/session", headers=self.auth, json={
+            "cookies": {"a1": self.a1, "web_session": "app-session"}
+        })
+        self.assertEqual(response.json()["detail"], "upstream_access_denied")
         self.assertEqual(len(self.requests), 1)
+
+    async def test_disabled_comments_do_not_contact_upstream_or_block_details(self) -> None:
+        params = {"xsec_token": "test"}
+        with patch.object(app.state, "comments_enabled", False):
+            response = await self.get("/v1/notes/note-id/comments", params=params)
+            self.assertEqual(response.status_code, 503)
+            self.assertEqual(response.json(), {"detail": "comments_unavailable"})
+            self.assertEqual(self.requests, [])
+
+            self.success({"items": []})
+            self.assertEqual((await self.get("/v1/notes/note-id", params=params)).status_code, 200)
+            self.assertEqual(len(self.requests), 1)
+
+    async def test_tikhub_comments_use_separate_key_and_preserve_pagination(self) -> None:
+        path = "/v1/notes/abc/comments"
+        headers = {**self.auth, "X-TikHub-API-Key": "test-tikhub-key"}
+        response = await self.http.get(path, headers={"X-TikHub-API-Key": "test-tikhub-key"})
+        self.assertEqual(response.status_code, 401)
+
+        first = httpx.Response(200, json={"code": 200, "data": {"code": 0, "data": {
+            "comments": [{"id": "comment-1", "content": "test", "user_info": {"nickname": "reader"}}],
+            "cursor": "cursor+1", "index": 11, "pageArea": "FOLDED", "has_more": True,
+        }}})
+        second = httpx.Response(200, json={"code": 200, "data": {
+            "comments": [{"comment_id": "comment-2", "content": "next"}], "has_more": False,
+        }})
+        with (patch.object(app.state, "comments_enabled", False),
+              patch.object(app.state.gateway, "access_denied", True),
+              patch("tikhub.httpx.get", side_effect=[first, second]) as fetch):
+            result = (await self.http.get(path, headers=headers)).json()["data"]
+            self.assertEqual(result["comments"][0]["user_info"]["nickname"], "reader")
+            self.assertTrue(result["has_more"])
+            response = await self.http.get(path, headers=headers, params={"cursor": result["cursor"]})
+            self.assertEqual(response.json()["data"]["comments"][0]["id"], "comment-2")
+            self.assertFalse(response.json()["data"]["has_more"])
+            invalid = await self.http.get(path, headers=headers, params={"cursor": "invalid"})
+            self.assertEqual(invalid.status_code, 422)
+            self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(self.requests, [])
+        first_request, next_request = fetch.call_args_list
+        self.assertEqual(first_request.args[0], "https://api.tikhub.io/api/v1/xiaohongshu/app_v2/get_note_comments")
+        self.assertEqual(first_request.kwargs["headers"], {"Authorization": "Bearer test-tikhub-key"})
+        self.assertFalse(first_request.kwargs["follow_redirects"])
+        self.assertEqual(next_request.kwargs["params"], {
+            "note_id": "abc", "cursor": "cursor+1", "index": 11,
+            "pageArea": "FOLDED", "sort_strategy": "latest_v2",
+        })
+
+    async def test_tikhub_exposes_http_status_and_keeps_comments_without_index(self) -> None:
+        headers = {**self.auth, "X-TikHub-API-Key": "test-tikhub-key"}
+        path = "/v1/notes/abc/comments"
+        partial = httpx.Response(200, json={"code": 200, "data": {"data": {
+            "comments": [{"id": "comment-1", "content": "available"}],
+            "cursor": "next", "has_more": True,
+        }}})
+        with patch("tikhub.httpx.get", side_effect=[httpx.Response(400), partial]):
+            failed = await self.http.get(path, headers=headers)
+            self.assertEqual(failed.json(), {"detail": "tikhub_http_400"})
+            response = await self.http.get(path, headers=headers)
+            self.assertEqual(response.status_code, 200)
+            data = response.json()["data"]
+            self.assertEqual(data["comments"][0]["content"], "available")
+            self.assertFalse(data["has_more"])
+            self.assertEqual(data["pagination_issue"], "tikhub_invalid_comment_cursor")
+
+    async def test_tikhub_video_returns_only_a_source_for_the_requested_note(self) -> None:
+        response = httpx.Response(200, json={"code": 200, "data": {"data": [
+            {"id": "other", "video_url": "https://cdn.xhscdn.com/other.mp4"},
+            {"id": "abc", "video_info_v2": {"media": {"stream": {"h264": [{
+                "master_url": "https://untrusted.test/rejected.mp4",
+                "backup_urls": ["http://video.xhscdn.com/expected.mp4"],
+            }]}}}},
+        ]}})
+        with patch("tikhub.httpx.get", side_effect=[response, httpx.Response(402)]) as fetch:
+            headers = {**self.auth, "X-TikHub-API-Key": "test-tikhub-key"}
+            result = await self.http.get("/v1/notes/abc/video", headers=headers)
+            self.assertEqual(result.json(), {"data": {"url": "https://video.xhscdn.com/expected.mp4"}})
+            result = await self.http.get("/v1/notes/abc/video", headers=headers)
+            self.assertEqual(result.status_code, 402)
+            self.assertEqual(result.json(), {"detail": "tikhub_insufficient_balance"})
+            self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(self.requests, [])
 
     async def test_rate_limit_is_shared_across_routes(self) -> None:
         self.responses.append(httpx.Response(429, headers={"Retry-After": "12"}))

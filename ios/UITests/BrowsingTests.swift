@@ -34,7 +34,7 @@ final class BrowsingTests: XCTestCase {
 
     @MainActor func testOfflineSettingsAndAddressValidation() {
         let app = XCUIApplication()
-        app.launchArguments = ["--demo"]
+        app.launchArguments = ["--demo", "-proxy.address", "https://"]
         app.launch()
         XCTAssertTrue(app.navigationBars["发现"].waitForExistence(timeout: 10))
 
@@ -44,9 +44,17 @@ final class BrowsingTests: XCTestCase {
 
         XCTAssertTrue(app.navigationBars["连接设置"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.secureTextFields["Bearer token"].exists)
-        app.buttons["保存并连接"].tap()
-        XCTAssertTrue(app.staticTexts["请输入有效的 HTTPS 服务地址。"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["登录小红书账号"].exists)
+        app.buttons["连接代理已有账号"].tap()
+        let error = NSPredicate(format: "label BEGINSWITH %@", "请输入")
+        XCTAssertTrue(app.staticTexts.matching(error).firstMatch.waitForExistence(timeout: 3))
         app.buttons["取消"].tap()
         XCTAssertTrue(app.navigationBars["发现"].waitForExistence(timeout: 5))
+
+        app.tabBars.buttons["我的"].tap()
+        let tikhub = app.buttons["tikhub-settings"]
+        XCTAssertTrue(tikhub.waitForExistence(timeout: 5))
+        tikhub.tap()
+        XCTAssertTrue(app.navigationBars["TikHub"].waitForExistence(timeout: 5))
     }
 }

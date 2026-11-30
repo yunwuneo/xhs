@@ -22,6 +22,7 @@ struct DetailScreen: View {
     @State private var hasMoreComments = false
     @State private var loadingComments = false
     @State private var commentsLoaded = false
+    @State private var commentsError: (any Error)?
 
     private var photos: [Photo] {
         if let list = detail?.photos, !list.isEmpty { return list }
@@ -39,6 +40,7 @@ struct DetailScreen: View {
 
     private var liked: Bool { appState.isLiked(note.id) }
     private var bookmarked: Bool { appState.isBookmarked(note.id) }
+    private var canLoadComments: Bool { detail != nil || library.proxy?.hasTikHubKey == true }
 
     var body: some View {
         ScrollViewReader { scrollProxy in
@@ -87,6 +89,9 @@ struct DetailScreen: View {
             }
             .safeAreaInset(edge: .bottom) {
                 floatingActionDock(scrollToComments: {
+                    if canLoadComments && !commentsLoaded {
+                        Task { await loadCommentsInitial() }
+                    }
                     withAnimation(.spring(duration: 0.35)) {
                         scrollProxy.scrollTo("comments-anchor", anchor: .top)
                     }
@@ -113,9 +118,10 @@ struct DetailScreen: View {
 
     @ViewBuilder
     private var mediaStage: some View {
-        if let videoURL = detail?.video, let client = library.proxy {
+        if let client = library.proxy, detail?.video != nil || (note.isVideo && client.hasTikHubKey) {
             InlineVideoStage(
-                url: videoURL,
+                url: detail?.video,
+                noteID: note.id,
                 cover: photos.first,
                 duration: detail?.videoDuration ?? note.videoDuration,
                 proxy: client
@@ -255,13 +261,7 @@ struct DetailScreen: View {
             }
 
             if !resolvedTags.isEmpty {
-                FlowTagsView(tags: resolvedTags) { tag in
-                    if let onTagTap {
-                        onTagTap(tag)
-                    } else {
-                        appState.jumpToSearch(tag: tag)
-                    }
-                }
+                FlowTagsView(tags: resolvedTags, onTap: search)
             }
 
             if note.isVideo && detail != nil && detail?.video == nil {
@@ -308,8 +308,9 @@ struct DetailScreen: View {
                 .padding(.top, 22)
 
             HStack {
-                let countText = Formatters.compactCount(detail?.comments) ?? "\(comments.count)"
-                Text("共 \(countText) 条评论")
+                let countText = Formatters.compactCount(detail?.comments)
+                    ?? (commentsLoaded && commentsError == nil ? "\(comments.count)" : nil)
+                Text(countText.map { "共 \($0) 条评论" } ?? "评论")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                 Spacer()
@@ -322,12 +323,12 @@ struct DetailScreen: View {
             if !comments.isEmpty {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     ForEach(comments) { comment in
-                        CommentRowView(comment: comment, proxy: library.proxy)
+                        CommentRowView(comment: comment, proxy: library.proxy, onSearch: search)
                     }
                 }
                 .padding(.horizontal, 18)
 
-                if hasMoreComments {
+                if hasMoreComments && commentsError.map(canRetryComments) != false {
                     Button {
                         Task { await loadMoreComments() }
                     } label: {
@@ -345,7 +346,7 @@ struct DetailScreen: View {
                     .padding(.horizontal, 18)
                     .disabled(loadingComments)
                 }
-            } else if commentsLoaded && !loadingComments {
+            } else if commentsLoaded && commentsError == nil && !loadingComments {
                 HStack(spacing: 8) {
                     Image(systemName: "bubble.left.and.bubble.right")
                     Text("暂时还没有评论")
@@ -354,6 +355,24 @@ struct DetailScreen: View {
                 .foregroundStyle(.tertiary)
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.vertical, 20)
+            } else if canLoadComments && !commentsLoaded && !loadingComments {
+                Button("加载评论") { Task { await loadCommentsInitial() } }
+                    .font(.footnote.weight(.medium))
+                    .padding(.horizontal, 18)
+            }
+
+            if let commentsError {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(commentsError.localizedDescription)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    if comments.isEmpty && canRetryComments(commentsError) {
+                        Button("重试评论") { Task { await loadCommentsInitial() } }
+                            .font(.footnote.weight(.medium))
+                            .disabled(loadingComments)
+                    }
+                }
+                .padding(.horizontal, 18)
             }
         }
     }
@@ -467,32 +486,64 @@ struct DetailScreen: View {
         } catch {
             if !Task.isCancelled { self.error = error.localizedDescription }
         }
-        await loadCommentsInitial()
+        if !Task.isCancelled, canLoadComments, !commentsLoaded,
+           library.isDemo || appState.automaticallyLoadsComments {
+            await loadCommentsInitial()
+        }
+    }
+
+    private func canRetryComments(_ error: any Error) -> Bool {
+        switch error {
+        case ProxyError.service(_, "comments_unavailable", _),
+             ProxyError.service(_, "upstream_access_denied", _),
+             ProxyError.service(_, "tikhub_invalid_comment_cursor", _): false
+        default: true
+        }
+    }
+
+    private func search(_ keyword: String) {
+        if let onTagTap {
+            onTagTap(keyword)
+        } else {
+            appState.jumpToSearch(tag: keyword)
+        }
     }
 
     private func loadCommentsInitial() async {
         guard !loadingComments else { return }
         loadingComments = true
+        commentsError = nil
         defer {
             loadingComments = false
             commentsLoaded = true
         }
-        if let page = try? await library.comments(for: note, cursor: nil) {
+        do {
+            let page = try await library.comments(for: note, cursor: nil)
+            try Task.checkCancellation()
             comments = page.comments
             commentsCursor = page.cursor
             hasMoreComments = page.hasMore
+            commentsError = page.paginationIssue.map { ProxyError.service(502, $0, nil) }
+        } catch {
+            if !Task.isCancelled { commentsError = error }
         }
     }
 
     private func loadMoreComments() async {
         guard hasMoreComments, !loadingComments, let cursor = commentsCursor else { return }
         loadingComments = true
+        commentsError = nil
         defer { loadingComments = false }
-        if let page = try? await library.comments(for: note, cursor: cursor) {
+        do {
+            let page = try await library.comments(for: note, cursor: cursor)
+            try Task.checkCancellation()
             var existing = Set(comments.map(\.id))
             comments.append(contentsOf: page.comments.filter { existing.insert($0.id).inserted })
             commentsCursor = page.cursor
             hasMoreComments = page.hasMore
+            commentsError = page.paginationIssue.map { ProxyError.service(502, $0, nil) }
+        } catch {
+            if !Task.isCancelled { commentsError = error }
         }
     }
 }
@@ -500,6 +551,7 @@ struct DetailScreen: View {
 private struct CommentRowView: View {
     let comment: Comment
     let proxy: ProxyClient?
+    let onSearch: (String) -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -531,7 +583,7 @@ private struct CommentRowView: View {
                     }
                 }
 
-                Text(comment.content)
+                CommentSearchText(content: comment.content, onSearch: onSearch)
                     .font(.subheadline)
                     .foregroundStyle(.primary)
                     .lineSpacing(3)
@@ -565,7 +617,7 @@ private struct CommentRowView: View {
                                                 .background(Palette.accentSoft, in: .capsule)
                                         }
                                     }
-                                    Text(reply.content)
+                                    CommentSearchText(content: reply.content, onSearch: onSearch)
                                         .font(.footnote)
                                         .foregroundStyle(.primary.opacity(0.9))
                                         .lineSpacing(2)
@@ -580,6 +632,51 @@ private struct CommentRowView: View {
                 }
             }
         }
+    }
+}
+
+private struct CommentSearchText: View {
+    let content: String
+    let onSearch: (String) -> Void
+
+    var body: some View {
+        Text(CommentSearchHighlight.render(content))
+            .tint(Palette.accent)
+            .environment(\.openURL, OpenURLAction { url in
+                guard let keyword = CommentSearchHighlight.keyword(in: url) else { return .discarded }
+                onSearch(keyword)
+                return .handled
+            })
+    }
+}
+
+enum CommentSearchHighlight {
+    static func render(_ content: String) -> AttributedString {
+        var result = AttributedString()
+        var start = content.startIndex
+        for match in content.matches(of: /#([^#\r\n]+)\[搜索高亮\]#/) {
+            let keyword = match.output.1.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !keyword.isEmpty else { continue }
+            var link = URLComponents()
+            link.scheme = "suiyue"
+            link.host = "search"
+            link.queryItems = [URLQueryItem(name: "q", value: keyword)]
+            guard let url = link.url else { continue }
+
+            result += AttributedString(content[start..<match.range.lowerBound])
+            var highlight = AttributedString(keyword)
+            highlight.link = url
+            result += highlight
+            start = match.range.upperBound
+        }
+        result += AttributedString(content[start...])
+        return result
+    }
+
+    static func keyword(in url: URL) -> String? {
+        guard url.scheme == "suiyue", url.host() == "search" else { return nil }
+        return URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first(where: { $0.name == "q" })?.value
     }
 }
 
@@ -609,7 +706,8 @@ private struct FlowTagsView: View {
 }
 
 private struct InlineVideoStage: View {
-    let url: URL
+    let url: URL?
+    let noteID: String
     let cover: Photo?
     let duration: Int?
     let proxy: ProxyClient
@@ -700,7 +798,10 @@ private struct InlineVideoStage: View {
             if let temporary { try? FileManager.default.removeItem(at: temporary) }
         }
         do {
-            let downloaded = try await proxy.downloadVideo(at: url)
+            let source: URL
+            if let url { source = url }
+            else { source = try await proxy.tikHubVideoURL(noteID: noteID) }
+            let downloaded = try await proxy.downloadVideo(at: source)
             temporary = downloaded
             let asset = AVURLAsset(url: downloaded)
             guard try await asset.load(.isPlayable) else { throw ProxyError.invalidResponse }
@@ -712,7 +813,7 @@ private struct InlineVideoStage: View {
             video.play()
         } catch {
             if !Task.isCancelled {
-                self.error = "视频暂时无法播放，请稍后重试"
+                self.error = (error as? ProxyError)?.localizedDescription ?? "视频暂时无法播放，请稍后重试"
                 requested = false
             }
         }
